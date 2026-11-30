@@ -1,3 +1,6 @@
+> [!WARNING]
+> This project is no longer supported. The repository is archived and will not receive updates, fixes, or security patches.
+
 # Tiger Agents for Work
 
 Tiger Agent is a production-ready library and CLI for building Slack-native agents for serious work.
