@@ -17,6 +17,12 @@ PAYDAY_REGEX = r"^pay_day_"
 FIRSTDAY_REGEX = r"^first_day-"
 PTO_REGEX = r"^pto"
 
+FETCH_TIMEOUT_SECONDS = 10.0
+
+
+class CalendarUnavailableError(Exception):
+    """The calendar feed could not be fetched and no cached copy exists."""
+
 
 def get_type(uid: str) -> CalendarEventType | None:
     if re.match(PAYDAY_REGEX, uid):
@@ -43,9 +49,22 @@ async def fetch_calendar(force_refresh: bool = False) -> Calendar | None:
     ):
         return _calendar
 
-    async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
-        response = await client.get(ICS_URL)
-    response.raise_for_status()
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=True, timeout=FETCH_TIMEOUT_SECONDS
+        ) as client:
+            response = await client.get(ICS_URL)
+        response.raise_for_status()
+    except httpx.HTTPError as e:
+        if _calendar is None:
+            raise CalendarUnavailableError(str(e) or type(e).__name__) from e
+        logfire.warn(
+            "Org calendar fetch failed, serving cached copy",
+            error=str(e) or type(e).__name__,
+            cached_at=_fetch_time,
+        )
+        return _calendar
+
     _calendar = Calendar.from_ical(response.content)
     _fetch_time = dt.datetime.now()
 
@@ -58,7 +77,15 @@ async def get_calender_events(
     force_refresh: bool = False,
     events_to_filter: list[CalendarEventType] | None = None,
 ) -> list[CalenderEvent] | str:
-    cal = await fetch_calendar(force_refresh=force_refresh)
+    try:
+        cal = await fetch_calendar(force_refresh=force_refresh)
+    except CalendarUnavailableError as e:
+        logfire.warn("Org calendar unavailable", error=str(e))
+        return (
+            "The organization calendar feed is currently unavailable "
+            f"({e}). Tell the user the calendar could not be checked and "
+            "answer the rest of the request without it."
+        )
 
     if not cal:
         return "The organization calendar feed is not configured, cannot fetch info."
